@@ -8827,35 +8827,93 @@ class timesheets_model extends app_model
 	{
 		$list_color = [];
 
-		$check_in_out = $this->db->query('SELECT DISTINCT date_format(date, \'%Y-%m-%d\') as date, type_check FROM '.db_prefix().'check_in_out WHERE date BETWEEN \'' . $from_date . '\' AND \'' . $to_date . '\' AND staff_id = "'.$staffid.'"')->result_array();;
+		if (empty($list_date)) {
+			return $list_color;
+		}
 
-		$has_check_in = [];
+		$range_from = min($list_date);
+		$range_to = max($list_date);
+
+		$check_in_out = $this->db->select('date, type_check')
+			->from(db_prefix() . 'check_in_out')
+			->where('staff_id', $staffid)
+			->where('date >=', $range_from . ' 00:00:00')
+			->where('date <=', $range_to . ' 23:59:59')
+			->get()
+			->result_array();
+
+		// Earliest check-in datetime per day, and days that have a check-out.
+		$first_check_in = [];
 		$has_check_out = [];
 		foreach ($check_in_out as $value) {
-			if($value['type_check'] == 1 && !isset($has_check_in[$value['date']])){
-				$has_check_in[$value['date']] = 1;
-			}
-
-			if($value['type_check'] == 2 && !isset($has_check_out[$value['date']])){
-				$has_check_out[$value['date']] = 1;
+			$day = date('Y-m-d', strtotime($value['date']));
+			if ($value['type_check'] == 1) {
+				if (!isset($first_check_in[$day]) || strtotime($value['date']) < strtotime($first_check_in[$day])) {
+					$first_check_in[$day] = $value['date'];
+				}
+			} elseif ($value['type_check'] == 2) {
+				$has_check_out[$day] = true;
 			}
 		}
 
 		foreach ($list_date as $date) {
 			$color = '#fff';
 
-			if(isset($has_check_in[$date])){
-				$color = '#f8e3d3';
+			if (isset($first_check_in[$date])) {
+				$is_late = $this->is_late_check_in($staffid, $date, $first_check_in[$date]);
+				$has_checkout = isset($has_check_out[$date]);
 
-				if(isset($has_check_out[$date])){
-					$color = '#dff0d8';
+				if ($has_checkout) {
+					$color = $is_late ? '#FCE4D6' : '#DFF0D8'; // Late + checkout: light orange, on time + checkout: light green
+				} else {
+					$color = $is_late ? '#F4CCCC' : '#FFF2CC'; // Late + no checkout: light red, on time + no checkout: light yellow
 				}
 			}
 
 			$list_color[$date] = $color;
-
 		}
 
 		return $list_color;
+	}
+
+	/**
+	 * Check-in grace period in seconds. A check-in up to and including this many
+	 * seconds after the shift start is still on time.
+	 */
+	const CHECK_IN_GRACE_SECONDS = 600;
+
+	/**
+	 * Whether a check-in is late for the staff's shift on the given date.
+	 * Late means the check-in is more than CHECK_IN_GRACE_SECONDS after the earliest
+	 * shift start time for that day (a check-in at exactly the grace limit is on time).
+	 * Only the check-in time is used; checkout is never considered.
+	 *
+	 * @param  integer $staffid
+	 * @param  string  $date               Y-m-d
+	 * @param  string  $check_in_datetime  Y-m-d H:i:s
+	 * @return boolean
+	 */
+	public function is_late_check_in($staffid, $date, $check_in_datetime)
+	{
+		$earliest_start = null;
+
+		foreach ($this->get_shift_work_staff_by_date($staffid, $date) as $shift_id) {
+			$shift_type = $this->get_shift_type($shift_id);
+			if (!$shift_type || empty($shift_type->time_start_work)) {
+				continue;
+			}
+
+			$start = strtotime($date . ' ' . $shift_type->time_start_work);
+			if ($start !== false && ($earliest_start === null || $start < $earliest_start)) {
+				$earliest_start = $start;
+			}
+		}
+
+		// No shift configured for this day, so there is no start time to be late against.
+		if ($earliest_start === null) {
+			return false;
+		}
+
+		return strtotime($check_in_datetime) > ($earliest_start + self::CHECK_IN_GRACE_SECONDS);
 	}
 }
