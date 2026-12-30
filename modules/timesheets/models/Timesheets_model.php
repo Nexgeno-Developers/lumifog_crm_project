@@ -8536,14 +8536,9 @@ class timesheets_model extends app_model
 	 */
 	public function cell_color_checkin_out($staffid, $date)
 	{
-		$color = '#fff';
-		if ($this->has_check_in($staffid, $date)) {
-			$color = '#f8e3d3';
-		}
-		if ($this->full_check_in_out($staffid, $date)) {
-			$color = '#dff0d8';
-		}
-		return $color;
+		// Same rules as list_cell_color_checkin_out(), for a single day.
+		$colors = $this->list_cell_color_checkin_out($staffid, [$date], $date, $date);
+		return $colors[$date] ?? '#fff';
 	}
 
 	/**
@@ -8863,11 +8858,14 @@ class timesheets_model extends app_model
 				$is_late = $this->is_late_check_in($staffid, $date, $first_check_in[$date]);
 				$has_checkout = isset($has_check_out[$date]);
 
-				if ($has_checkout) {
-					$color = $is_late ? '#FCE4D6' : '#DFF0D8'; // Late + checkout: light orange, on time + checkout: light green
-				} else {
-					$color = $is_late ? '#F4CCCC' : '#FFF2CC'; // Late + no checkout: light red, on time + no checkout: light yellow
+				if ($is_late) {
+					// Late stays red whether or not the checkout is completed.
+					$color = '#F4CCCC';
+				} elseif ($has_checkout) {
+					// On time and checked out: green.
+					$color = '#DFF0D8';
 				}
+				// On time but checkout pending: no status colour yet, so it is not green.
 			}
 
 			$list_color[$date] = $color;
@@ -8877,10 +8875,10 @@ class timesheets_model extends app_model
 	}
 
 	/**
-	 * Check-in grace period in seconds. A check-in up to and including this many
-	 * seconds after the shift start is still on time.
+	 * Check-in grace period in seconds (15 minutes). A check-in up to and including
+	 * this many seconds after the shift start is still on time (9:45 inclusive for a 9:30 start).
 	 */
-	const CHECK_IN_GRACE_SECONDS = 600;
+	const CHECK_IN_GRACE_SECONDS = 900;
 
 	/**
 	 * Whether a check-in is late for the staff's shift on the given date.
